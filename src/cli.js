@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import tls from "node:tls";
 import { fileURLToPath } from "node:url";
+
+// Networks that re-sign HTTPS (corporate proxies, antivirus) break Node's bundled CA list.
+// Trust the OS certificate store even when NODE_USE_SYSTEM_CA was not passed to this process.
+if (!process.env.NODE_USE_SYSTEM_CA && typeof tls.setDefaultCACertificates === "function") {
+  try { tls.setDefaultCACertificates([...tls.getCACertificates("default"), ...tls.getCACertificates("system")]); } catch {}
+}
 import { parseArgs } from "node:util";
 import { loadConfig, saveConfig, clearToken, configPath } from "./config.js";
 import { login } from "./auth.js";
