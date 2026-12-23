@@ -31,6 +31,8 @@ quillpost login
 quillpost whoami
 ```
 
+To use it as an AI agent connector without cloning, [run it from GitHub](docs/mcp.md#run-from-github-without-cloning). Your credentials and login stay on your machine.
+
 You need a free LinkedIn developer app with two products enabled. [Getting started](docs/getting-started.md) walks through it in five minutes.
 
 Write your first post:

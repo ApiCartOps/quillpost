@@ -27,6 +27,48 @@ claude mcp add quillpost --scope user -- node /absolute/path/to/quillpost/src/cl
 
 If your network re-signs HTTPS traffic, add `"env": { "NODE_USE_SYSTEM_CA": "1" }`. Sign in once on the command line first (`quillpost login`); the server reuses that login.
 
+## Run from GitHub, without cloning
+
+`npx` can fetch and run Quillpost straight from GitHub. You need Node 20 or later and git. It still runs on your machine: your client ID, secret, login token, drafts, schedule and history stay in `~/.quillpost`, and GitHub only supplies the code.
+
+Set up and sign in once:
+
+```bash
+npx -y github:ApiCartOps/quillpost setup --client-id=YOUR_ID --client-secret=YOUR_SECRET
+npx -y github:ApiCartOps/quillpost login
+```
+
+**Claude Code** (macOS, Linux)
+
+```bash
+claude mcp add quillpost --scope user -- npx -y github:ApiCartOps/quillpost mcp
+```
+
+**Claude Code** (Windows)
+
+```powershell
+claude mcp add quillpost --scope user -- cmd /c npx -y github:ApiCartOps/quillpost mcp
+```
+
+**Other clients**
+
+```json
+{
+  "mcpServers": {
+    "quillpost": {
+      "command": "npx",
+      "args": ["-y", "github:ApiCartOps/quillpost", "mcp"]
+    }
+  }
+}
+```
+
+On Windows, if the client cannot start `npx`, use `"command": "cmd"` with `"args": ["/c", "npx", "-y", "github:ApiCartOps/quillpost", "mcp"]`.
+
+**Pin a version.** The code you run can read your LinkedIn token. To choose when it changes, add a commit or tag: `github:ApiCartOps/quillpost#<commit-or-tag>`.
+
+**What this does not cover.** The secret and token are stored as plain text, so any program that can read your files can read them. Post text you draft with an AI agent goes to that agent's provider. Web and mobile connectors that need an HTTPS address cannot use this local server.
+
 ## The approval model
 
 Publishing is public, so no tool publishes by default.
