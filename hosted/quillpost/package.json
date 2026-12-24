@@ -1,0 +1,21 @@
+{
+  "name": "quillpost-hosted",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.6.0",
+    "mcp-handler": "^2.6.0",
+    "zod": "^4.6.7"
+  },
+  "scripts": {
+    "sync": "node sync.mjs",
+    "vercel-build": "node sync.mjs",
+    "test": "node sync.mjs && node test/check.mjs"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.6.0"
+  }
+}
