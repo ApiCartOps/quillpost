@@ -33,13 +33,14 @@ Several MCP servers on Vercel under one domain, each at its own path, for exampl
 
 All hosts use `https://mcp.junkwebhosting.net/quillpost`, over Streamable HTTP, and sign in with OAuth.
 
-| Host | Sign-in notes | Verified |
+| Host | Sign-in notes | Status |
 |---|---|---|
-| Claude web, Desktop, mobile, Cowork, Duet | Custom connector. Redirect `https://claude.ai/api/mcp/auth_callback` | Redirect from Claude docs; not tested |
-| Claude Code | Redirects to a local loopback address | Not tested |
-| Cursor | Local or `cursor://` redirect | Third-party example only |
-| VS Code | Redirect not checked | No |
-| ChatGPT | Redirect and plan requirements not checked | No |
+| Claude web | Custom connector with the URL | Connected; preview and whoami worked |
+| Claude Desktop, mobile, Cowork, Duet | Same connector as Claude web | Not tested |
+| Claude Code | `claude mcp add --transport http` | Fails on the owner's PC while reading Clerk's metadata; cause not found |
+| VS Code | Add an HTTP server with the URL. VS Code publishes a client metadata document (redirects `http://127.0.0.1:33418/` and `https://vscode.dev/redirect`), which Clerk accepts in principle | Not tested |
+| Cursor | No metadata document support, per Cursor's forum. Needs a client ID made in Clerk and set under `auth.CLIENT_ID`, or dynamic registration, which is off | Not set up |
+| ChatGPT | Supports metadata documents. OpenAI's help lists custom servers for Business and Enterprise/Edu, on the web | Not tested |
 
 The first release must pass with Claude web and Claude Code. The others are added one at a time.
 
