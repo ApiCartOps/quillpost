@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/quillpost", "destination": "https://QUILLPOST_DEPLOYMENT/api/mcp" }
+    { "source": "/quillpost", "destination": "https://quillpost-mcp.vercel.app/api/mcp" }
   ]
 }
