@@ -7,14 +7,14 @@
 // }
 import fs from "node:fs";
 import path from "node:path";
-import { build } from "./build.js";
+import { build, linkContent } from "./build.js";
 import * as api from "./api.js";
 import { history, queue } from "./store.js";
 
 export { build };
 
 async function buildContent(a, notes) {
-  if (a.link) return { article: { source: a.link.url, ...(a.link.title && { title: a.link.title }), ...(a.link.description && { description: a.link.description }) } };
+  if (a.link) return linkContent(a.link);
   if (a.images?.length) {
     const ids = [];
     for (const img of a.images) ids.push({ id: await api.uploadImage(img.path), altText: img.alt ?? "" });

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { loadConfig } from "./config.js";
+import { postBody } from "./build.js";
 
 function token(cfg) {
   if (!cfg.accessToken) throw new Error("Not logged in. Run `quillpost login`.");
@@ -117,15 +118,7 @@ export async function waitForVideo(urn) {
 export async function createPost({ text, visibility = "PUBLIC", content }) {
   const { headers } = await call("/rest/posts", {
     method: "POST",
-    body: {
-      author: await personUrn(),
-      commentary: text,
-      visibility,
-      distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
-      ...(content && { content }),
-      lifecycleState: "PUBLISHED",
-      isReshareDisabledByAuthor: false,
-    },
+    body: postBody({ author: await personUrn(), text, visibility, content }),
   });
   return { urn: headers.get("x-restli-id") };
 }

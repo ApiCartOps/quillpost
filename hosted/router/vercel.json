@@ -2,6 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     { "source": "/quillpost", "destination": "https://quillpost-mcp.vercel.app/api/mcp" },
+    { "source": "/quillpost/approve/:id", "destination": "https://quillpost-mcp.vercel.app/api/approve?id=:id" },
+    { "source": "/quillpost/submissions/:id", "destination": "https://quillpost-mcp.vercel.app/api/submissions?id=:id" },
     { "source": "/quillpost/linkedin/:page", "destination": "https://quillpost-mcp.vercel.app/api/linkedin/:page" },
     { "source": "/.well-known/oauth-protected-resource/quillpost", "destination": "https://quillpost-mcp.vercel.app/api/resource-metadata" }
   ]

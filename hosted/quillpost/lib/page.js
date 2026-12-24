@@ -1,6 +1,10 @@
 // Small HTML pages with a strict content security policy.
 import crypto from "node:crypto";
 
+/** Clerk's publishable key is public: it is the frontend host, base64. */
+export const publishableKey = (issuer) =>
+  `pk_${issuer.endsWith(".clerk.accounts.dev") ? "test" : "live"}_${Buffer.from(`${new URL(issuer).host}$`).toString("base64")}`;
+
 export const escape = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 export function page(title, body, { status = 200, script, issuer, publishableKey, headers = {} } = {}) {

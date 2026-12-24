@@ -79,3 +79,20 @@ export function build(spec) {
   }
   return { text, errors, soft, warnings, stats: l.stats, seeMore: l.seeMore, links, visibility, attachments, firstComment };
 }
+
+/** Request body for LinkedIn's Posts API. */
+export function postBody({ author, text, visibility = "PUBLIC", content }) {
+  return {
+    author,
+    commentary: text,
+    visibility,
+    distribution: { feedDistribution: "MAIN_FEED", targetEntities: [], thirdPartyDistributionChannels: [] },
+    ...(content && { content }),
+    lifecycleState: "PUBLISHED",
+    isReshareDisabledByAuthor: false,
+  };
+}
+
+export function linkContent(link) {
+  return { article: { source: link.url, ...(link.title && { title: link.title }), ...(link.description && { description: link.description }) } };
+}

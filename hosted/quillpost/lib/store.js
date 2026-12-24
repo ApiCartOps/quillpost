@@ -15,6 +15,13 @@ export function createStore(env = process.env, fetcher = fetch) {
   };
   // AES-256-GCM, with the entry's name bound in so one entry cannot be swapped for another.
   return {
+    /** True only for the first caller: the database does the check and the write in one step. */
+    async claim(name, ttlSeconds) {
+      return (await run(["SET", `quillpost:${name}`, "1", "NX", "EX", ttlSeconds])) === "OK";
+    },
+    async remove(name) {
+      await run(["DEL", `quillpost:${name}`]);
+    },
     async set(name, value, ttlSeconds) {
       const iv = crypto.randomBytes(12);
       const c = crypto.createCipheriv("aes-256-gcm", key, iv).setAAD(Buffer.from(name));

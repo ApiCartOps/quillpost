@@ -1,7 +1,7 @@
 // GET: the page where the owner signs in and starts the LinkedIn connection.
 import { settings } from "../../lib/auth.js";
 import { linkedin } from "../../lib/linkedin.js";
-import { page } from "../../lib/page.js";
+import { page, publishableKey } from "../../lib/page.js";
 
 const SCRIPT = `
 addEventListener("load", async () => {
@@ -16,10 +16,6 @@ addEventListener("load", async () => {
     location.assign((await r.json()).url);
   };
 });`;
-
-/** Clerk's publishable key is public: it is the frontend host, base64. */
-export const publishableKey = (issuer) =>
-  `pk_${issuer.endsWith(".clerk.accounts.dev") ? "test" : "live"}_${Buffer.from(`${new URL(issuer).host}$`).toString("base64")}`;
 
 export default {
   fetch: async () => {

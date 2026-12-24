@@ -6,6 +6,7 @@ import { generateKeyPair, SignJWT } from "jose";
 import { createApp } from "../api/mcp.js";
 import { createStart } from "../api/linkedin/start.js";
 import { createCallback } from "../api/linkedin/callback.js";
+import { createSubmissions } from "../api/submissions.js";
 
 const init = { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) };
@@ -17,6 +18,8 @@ if (process.argv[2]) {
   process.exit(0);
 }
 
+const TOOLS = ["quillpost_draft_delete", "quillpost_draft_get", "quillpost_draft_list", "quillpost_draft_save", "quillpost_history",
+  "quillpost_preview", "quillpost_styles", "quillpost_submission_status", "quillpost_submit", "quillpost_whoami"];
 const env = { CLERK_ISSUER: "https://issuer.test", OWNER_USER_ID: "user_owner", PUBLIC_URL: "https://mcp.test/quillpost" };
 const { publicKey, privateKey } = await generateKeyPair("RS256");
 const app = createApp(env, publicKey);
@@ -49,7 +52,7 @@ await client.connect(new StreamableHTTPClientTransport(new URL(env.PUBLIC_URL), 
   fetch: (input, options) => app.fetch(new Request(input, options)),
   requestInit: { headers: { authorization: `Bearer ${token}` } },
 }));
-assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), ["quillpost_preview", "quillpost_styles", "quillpost_whoami"]);
+assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), TOOLS);
 const call = async (name, args) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
 assert.ok((await call("quillpost_styles", {})).length >= 7);
 const p = await call("quillpost_preview", { text: "Hello from the hosted server." });
@@ -60,11 +63,16 @@ console.log("ok  the owner can list and call the tools");
 
 // LinkedIn connection against a fake LinkedIn and a fake database.
 const db = new Map();
+const sent = [];
+let linkedInAnswer = 201;
 const fake = async (url, options = {}) => {
   if (url === "https://db.test") {
-    const [cmd, k, v] = JSON.parse(options.body);
-    if (cmd === "SET") db.set(k, v);
-    return Response.json({ result: cmd === "GET" ? db.get(k) ?? null : "OK" });
+    const [cmd, k, v, flag] = JSON.parse(options.body);
+    if (cmd === "GET") return Response.json({ result: db.get(k) ?? null });
+    if (cmd === "DEL") { db.delete(k); return Response.json({ result: 1 }); }
+    if (flag === "NX" && db.has(k)) return Response.json({ result: null });
+    db.set(k, v);
+    return Response.json({ result: "OK" });
   }
   if (url.endsWith("/oauth/v2/accessToken")) {
     return options.body.get("code") === "good"
@@ -72,7 +80,11 @@ const fake = async (url, options = {}) => {
       : Response.json({ error: "invalid_grant" }, { status: 400 });
   }
   assert.equal(options.headers.authorization, "Bearer li-secret-token");
-  return Response.json({ name: "Test Member", email: "member@example.test" });
+  if (url.endsWith("/rest/posts")) {
+    sent.push(JSON.parse(options.body));
+    return new Response(null, { status: linkedInAnswer, headers: { "x-restli-id": `urn:li:share:${sent.length}` } });
+  }
+  return Response.json({ sub: "abc", name: "Test Member", email: "member@example.test" });
 };
 const full = { ...env, LINKEDIN_CLIENT_ID: "cid", LINKEDIN_CLIENT_SECRET: "csecret", KV_REST_API_URL: "https://db.test", KV_REST_API_TOKEN: "t",
   TOKEN_KEY: Buffer.alloc(32, 7).toString("base64") };
@@ -109,5 +121,51 @@ await c2.connect(new StreamableHTTPClientTransport(new URL(env.PUBLIC_URL), {
 const who = (await c2.callTool({ name: "quillpost_whoami", arguments: {} })).content[0].text;
 assert.equal(JSON.parse(who).name, "Test Member");
 assert.ok(!who.includes("li-secret-token"));
+
+// Submitting never publishes; only the owner's browser session can.
+const tool = async (name, args) => JSON.parse((await c2.callTool({ name, arguments: args })).content[0].text);
+const submit = () => tool("quillpost_submit", { text: "A post to approve.", visibility: "CONNECTIONS" });
+const first = await submit();
+assert.equal(first.submitted, true);
+assert.equal(first.approveUrl, `${env.PUBLIC_URL}/approve/${first.id}`);
+assert.equal((await tool("quillpost_submit", { text: "**markdown**" })).submitted, false);
+const submissions = createSubmissions(full, publicKey, fake);
+const decide = async (id, action, tok) => submissions(new Request(`https://mcp.test/api/submissions?id=${id}`, {
+  method: action ? "POST" : "GET", body: action && JSON.stringify({ action }), headers: tok ? { authorization: `Bearer ${tok}` } : {},
+}));
+for (const bad of [undefined, await sign(), await session({ sub: "user_other" }), await session({ azp: "https://evil.test" })]) {
+  assert.equal((await decide(first.id, "publish", bad)).status, 401);
+}
+assert.equal((await (await decide(first.id, null, await session())).json()).text, "A post to approve.");
+assert.equal(sent.length, 0, "nothing is published before the button");
+
+const owner1 = await session();
+await Promise.all([decide(first.id, "publish", owner1), decide(first.id, "publish", owner1), decide(first.id, "publish", owner1)]);
+await decide(first.id, "publish", owner1);
+assert.equal(sent.length, 1, "several presses make one post");
+assert.equal(sent[0].commentary, "A post to approve.");
+assert.equal(sent[0].visibility, "CONNECTIONS");
+assert.equal((await tool("quillpost_submission_status", { id: first.id })).status, "published");
+assert.equal((await tool("quillpost_history", {})).length, 1);
+
+const dropped = await submit();
+await decide(dropped.id, "discard", owner1);
+await decide(dropped.id, "publish", owner1);
+assert.equal(sent.length, 1, "a discarded post cannot be published");
+
+for (const [answer, status] of [[422, "failed"], [500, "unknown"]]) {
+  linkedInAnswer = answer;
+  const p = await submit();
+  assert.equal((await (await decide(p.id, "publish", owner1)).json()).status, status);
+  const before = sent.length;
+  await decide(p.id, "publish", owner1);
+  assert.equal(sent.length, before, "a failed publish is never retried");
+}
+
+const { id: draft } = await tool("quillpost_draft_save", { text: "Draft." });
+assert.equal((await tool("quillpost_draft_get", { id: draft })).built.text, "Draft.");
+await tool("quillpost_draft_delete", { id: draft });
+assert.deepEqual(await tool("quillpost_draft_list", {}), []);
 await c2.close();
+console.log("ok  only the Publish button posts, once; discard, failures and drafts behave");
 console.log("ok  only the owner can connect LinkedIn; the token is stored encrypted and never returned");

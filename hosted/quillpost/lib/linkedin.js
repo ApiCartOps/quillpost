@@ -2,6 +2,7 @@
 import crypto from "node:crypto";
 import { settings } from "./auth.js";
 import { createStore } from "./store.js";
+import { postBody, linkContent } from "../shared/build.js";
 
 const SCOPES = "openid profile email w_member_social";
 export const STATE_COOKIE = "quillpost_state";
@@ -39,6 +40,27 @@ export function linkedin(env = process.env, fetcher = fetch) {
       if (!r.ok || !body.access_token) throw new Error(`LinkedIn refused the sign-in (${r.status}).`);
       await store.set("linkedin", { accessToken: body.access_token, expiresAt: Date.now() + body.expires_in * 1000 }, body.expires_in);
       return { expiresInDays: Math.round(body.expires_in / 86400) };
+    },
+
+    /** Publish one post. The error says whether it is certain that nothing was posted. */
+    async publish({ text, visibility, link }) {
+      const saved = await store.get("linkedin");
+      const notSent = (message) => Object.assign(new Error(message), { certain: true });
+      if (!saved || saved.expiresAt < Date.now()) throw notSent("LinkedIn is not connected.");
+      const authorization = `Bearer ${saved.accessToken}`;
+      const me = await fetcher("https://api.linkedin.com/v2/userinfo", { headers: { authorization }, signal: AbortSignal.timeout(15000) })
+        .catch(() => { throw notSent("Could not reach LinkedIn."); });
+      if (!me.ok) throw notSent(`LinkedIn refused the connection (${me.status}).`);
+      const { sub } = await me.json();
+      const r = await fetcher("https://api.linkedin.com/rest/posts", {
+        method: "POST",
+        headers: { authorization, "content-type": "application/json", "LinkedIn-Version": env.LINKEDIN_API_VERSION ?? "202609", "X-Restli-Protocol-Version": "2.0.0" },
+        body: JSON.stringify(postBody({ author: `urn:li:person:${sub}`, text, visibility, content: link && linkContent(link) })),
+        signal: AbortSignal.timeout(30000),
+      });
+      if (!r.ok) throw Object.assign(new Error(`LinkedIn API ${r.status}.`), { certain: r.status >= 400 && r.status < 500 });
+      const urn = r.headers.get("x-restli-id");
+      return { urn, url: `https://www.linkedin.com/feed/update/${urn}/` };
     },
 
     async whoami() {
