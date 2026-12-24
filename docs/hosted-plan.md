@@ -27,6 +27,8 @@ Several MCP servers on Vercel under one domain, each at its own path, for exampl
 
 **Images:** one per post, PNG, JPEG or GIF up to 4 MB, attached by the owner on the approval page. It is sent to LinkedIn on Publish and never stored.
 
+**Dashboard:** `/quillpost/dashboard` lists published posts with impressions, reactions, comments and reposts, signed in as the owner. LinkedIn gives post statistics only to approved partner apps, so the owner enters the numbers, on the page or through `quillpost_stats_record`.
+
 **Out for now:** documents, video, scheduling, delete, comments, reactions, more than one LinkedIn account.
 
 ## Hosts

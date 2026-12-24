@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { STYLES } from "../shared/styles.js";
 import { build } from "../shared/build.js";
-import { posts } from "./posts.js";
+import { posts, METRICS } from "./posts.js";
 
 const json = (value) => ({ content: [{ type: "text", text: JSON.stringify(value, null, 2) }] });
 const fail = (message) => ({ isError: true, content: [{ type: "text", text: message }] });
@@ -57,4 +57,12 @@ export function registerPostTools(server, env, fetcher) {
   stored("quillpost_draft_delete", "Delete a draft.", byId, false, async (p, { id }) =>
     (await p.deleteDraft(id)) ? json({ deleted: id }) : fail(`No draft "${id}".`));
   stored("quillpost_history", "Posts published through this server.", z.object({}), true, async (p) => json(await p.history()));
+  stored("quillpost_stats", "Published posts with the impressions, reactions, comments and reposts recorded for each, totals, and the link to the dashboard. " +
+    "LinkedIn does not let this server read statistics: the numbers are the ones the user entered.", z.object({}), true,
+    async (p) => json({ dashboardUrl: p.dashboardUrl, ...(await p.tracked()) }));
+  stored("quillpost_stats_record", "Record the numbers the user read on LinkedIn for one published post. Only use numbers the user gave you.",
+    byId.extend(Object.fromEntries(METRICS.map((m) => [m, z.number().int().min(0).max(1e9).optional()]))), false, async (p, { id, ...numbers }) => {
+      const error = await p.record(id, numbers);
+      return error ? fail(error) : json({ recorded: id });
+    });
 }

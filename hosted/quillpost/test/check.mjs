@@ -8,6 +8,8 @@ import { createStart } from "../api/linkedin/start.js";
 import { createCallback } from "../api/linkedin/callback.js";
 import { createSubmissions } from "../api/submissions.js";
 import approve from "../api/approve.js";
+import dashboard from "../api/dashboard.js";
+import { createStats } from "../api/stats.js";
 
 const init = { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) };
@@ -20,7 +22,7 @@ if (process.argv[2]) {
 }
 
 const TOOLS = ["quillpost_draft_delete", "quillpost_draft_get", "quillpost_draft_list", "quillpost_draft_save", "quillpost_history",
-  "quillpost_preview", "quillpost_styles", "quillpost_submission_status", "quillpost_submit", "quillpost_whoami"];
+  "quillpost_preview", "quillpost_stats", "quillpost_stats_record", "quillpost_styles", "quillpost_submission_status", "quillpost_submit", "quillpost_whoami"];
 const env = { CLERK_ISSUER: "https://issuer.test", OWNER_USER_ID: "user_owner", PUBLIC_URL: "https://mcp.test/quillpost" };
 const { publicKey, privateKey } = await generateKeyPair("RS256");
 const app = createApp(env, publicKey);
@@ -66,11 +68,13 @@ console.log("ok  the owner can list and call the tools");
 process.env.CLERK_ISSUER = env.CLERK_ISSUER;
 process.env.OWNER_USER_ID = env.OWNER_USER_ID;
 process.env.PUBLIC_URL = env.PUBLIC_URL;
-const html = await (await approve.fetch()).text();
-const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).filter(Boolean);
-assert.equal(scripts.length, 1);
-new Function(scripts[0]);
-console.log("ok  the approval page's script parses");
+for (const view of [approve, dashboard]) {
+  const html = await (await view.fetch()).text();
+  const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).filter(Boolean);
+  assert.equal(scripts.length, 1);
+  new Function(scripts[0]);
+}
+console.log("ok  the approval and dashboard page scripts parse");
 
 // LinkedIn connection against a fake LinkedIn and a fake database.
 const db = new Map();
@@ -201,6 +205,26 @@ assert.equal((await (await attach(pictured.id, png)).json()).status, "published"
 assert.deepEqual(uploads[0], png);
 assert.deepEqual(sent.at(-1).content, { media: { id: "urn:li:image:1", altText: "A card." } });
 console.log("ok  an image attached on the approval page is uploaded and posted; bad images are refused");
+
+// The dashboard: numbers are recorded for published posts only, by the owner only.
+const stats = createStats(full, publicKey, fake);
+const board = async (body, tok = owner1) => stats(new Request("https://mcp.test/api/stats", {
+  method: body ? "POST" : "GET", body: body && JSON.stringify(body), headers: tok ? { authorization: `Bearer ${tok}` } : {},
+}));
+for (const bad of [null, await sign(), await session({ sub: "user_other" })]) assert.equal((await board(undefined, bad)).status, 401);
+for (const bad of [{ id: dropped.id, impressions: 1 }, { id: first.id }, { id: first.id, impressions: -1 }, { id: first.id, impressions: "9" }]) {
+  assert.equal((await board(bad)).status, 400);
+}
+await board({ id: first.id, impressions: 200, reactions: 7, comments: 2 });
+const after = await (await board({ id: first.id, reposts: 1 })).json();
+const row = after.posts.find((post) => post.id === first.id);
+assert.deepEqual([row.stats.impressions, row.stats.reposts, row.engagementRate], [200, 1, 0.05]);
+assert.deepEqual([after.totals.tracked, after.totals.impressions, after.totals.engagementRate], [1, 200, 0.05]);
+await tool("quillpost_stats_record", { id: first.id, impressions: 400 });
+const seen = await tool("quillpost_stats", {});
+assert.equal(seen.dashboardUrl, `${env.PUBLIC_URL}/dashboard`);
+assert.equal(seen.totals.engagementRate, 0.025);
+console.log("ok  the dashboard records numbers for published posts, for the owner only");
 
 const { id: draft } = await tool("quillpost_draft_save", { text: "Draft." });
 assert.equal((await tool("quillpost_draft_get", { id: draft })).built.text, "Draft.");

@@ -10,6 +10,10 @@ const PENDING_TTL = DAY;
 const KEEP_TTL = 30 * DAY;
 const LONG_TTL = 365 * DAY;
 export const ID = /^[A-Za-z0-9_-]{16,32}$/;
+export const METRICS = ["impressions", "reactions", "comments", "reposts"];
+
+/** Reactions, comments and reposts per impression, or null without impressions. */
+const engagement = (s) => (s?.impressions ? ((s.reactions ?? 0) + (s.comments ?? 0) + (s.reposts ?? 0)) / s.impressions : null);
 
 export function posts(env = process.env, fetcher = fetch) {
   const config = settings(env);
@@ -64,6 +68,40 @@ export function posts(env = process.env, fetcher = fetch) {
     },
 
     history: () => list("history"),
+    dashboardUrl: `${config.resource}/dashboard`,
+
+    /** Published posts with the latest numbers recorded for each, and their sums. */
+    async tracked() {
+      const [rows, stats] = await Promise.all([list("history"), store.get("stats")]);
+      const all = rows.map((row) => {
+        const latest = stats?.[row.id]?.at(-1) ?? null;
+        return { ...row, stats: latest, engagementRate: engagement(latest) };
+      });
+      const counted = all.filter((post) => post.stats);
+      const totals = { tracked: counted.length };
+      for (const m of METRICS) totals[m] = counted.reduce((sum, post) => sum + (post.stats[m] ?? 0), 0);
+      // Only posts with impressions count towards the overall rate.
+      const seen = counted.filter((post) => post.stats.impressions);
+      const views = seen.reduce((sum, post) => sum + post.stats.impressions, 0);
+      totals.engagementRate = views ? seen.reduce((sum, post) => sum + post.engagementRate * post.stats.impressions, 0) / views : null;
+      return { posts: all, totals };
+    },
+
+    /** Keep a dated snapshot of a post's numbers. Returns what is wrong, or null once saved. */
+    async record(id, numbers = {}) {
+      if (!(await list("history")).some((row) => row.id === id)) return "No published post with that id.";
+      const given = METRICS.filter((m) => numbers[m] != null);
+      if (!given.length) return "Enter at least one number.";
+      if (given.some((m) => !Number.isInteger(numbers[m]) || numbers[m] < 0 || numbers[m] > 1e9)) return "Numbers must be whole and not negative.";
+      const stats = (await store.get("stats")) ?? {};
+      const before = stats[id]?.at(-1);
+      const snapshot = { at: new Date().toISOString() };
+      // A number that is left out keeps its last recorded value.
+      for (const m of METRICS) snapshot[m] = numbers[m] ?? before?.[m] ?? null;
+      stats[id] = [...(stats[id] ?? []), snapshot].slice(-30);
+      await store.set("stats", stats, LONG_TTL);
+      return null;
+    },
     drafts: () => list("drafts"),
     async saveDraft(spec) {
       const draft = { id: crypto.randomBytes(3).toString("hex"), createdAt: new Date().toISOString(), spec };
