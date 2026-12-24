@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { generateKeyPair, SignJWT } from "jose";
 import { createApp } from "../api/mcp.js";
+import { createStart } from "../api/linkedin/start.js";
+import { createCallback } from "../api/linkedin/callback.js";
 
 const init = { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) };
@@ -47,11 +49,65 @@ await client.connect(new StreamableHTTPClientTransport(new URL(env.PUBLIC_URL), 
   fetch: (input, options) => app.fetch(new Request(input, options)),
   requestInit: { headers: { authorization: `Bearer ${token}` } },
 }));
-assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), ["quillpost_preview", "quillpost_styles"]);
+assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), ["quillpost_preview", "quillpost_styles", "quillpost_whoami"]);
 const call = async (name, args) => JSON.parse((await client.callTool({ name, arguments: args })).content[0].text);
 assert.ok((await call("quillpost_styles", {})).length >= 7);
 const p = await call("quillpost_preview", { text: "Hello from the hosted server." });
 assert.equal(p.published, false);
 assert.deepEqual(p.errors, []);
 await client.close();
-console.log("ok  the owner can list and call both tools");
+console.log("ok  the owner can list and call the tools");
+
+// LinkedIn connection against a fake LinkedIn and a fake database.
+const db = new Map();
+const fake = async (url, options = {}) => {
+  if (url === "https://db.test") {
+    const [cmd, k, v] = JSON.parse(options.body);
+    if (cmd === "SET") db.set(k, v);
+    return Response.json({ result: cmd === "GET" ? db.get(k) ?? null : "OK" });
+  }
+  if (url.endsWith("/oauth/v2/accessToken")) {
+    return options.body.get("code") === "good"
+      ? Response.json({ access_token: "li-secret-token", expires_in: 5184000 })
+      : Response.json({ error: "invalid_grant" }, { status: 400 });
+  }
+  assert.equal(options.headers.authorization, "Bearer li-secret-token");
+  return Response.json({ name: "Test Member", email: "member@example.test" });
+};
+const full = { ...env, LINKEDIN_CLIENT_ID: "cid", LINKEDIN_CLIENT_SECRET: "csecret", KV_REST_API_URL: "https://db.test", KV_REST_API_TOKEN: "t",
+  TOKEN_KEY: Buffer.alloc(32, 7).toString("base64") };
+const start = createStart(full, publicKey, fake);
+const session = ({ sub = env.OWNER_USER_ID, azp = "https://mcp.test", aud } = {}) => {
+  const t = new SignJWT({ sid: "sess_1", azp }).setProtectedHeader({ alg: "RS256" }).setIssuer(env.CLERK_ISSUER).setSubject(sub).setExpirationTime("1m");
+  return (aud ? t.setAudience(aud) : t).sign(privateKey);
+};
+const begin = async (tok) => start(new Request(`${env.PUBLIC_URL}/linkedin/start`, { method: "POST", headers: tok ? { authorization: `Bearer ${tok}` } : {} }));
+for (const bad of [undefined, await session({ sub: "user_other" }), await session({ azp: "https://evil.test" }), await session({ aud: env.PUBLIC_URL }), await sign()]) {
+  assert.equal((await begin(bad)).status, 401);
+}
+const started = await begin(await session());
+assert.equal(started.status, 200);
+const state = new URL((await started.json()).url).searchParams.get("state");
+const cookie = started.headers.get("set-cookie").split(";")[0];
+assert.equal((await send(await session())).status, 401, "a browser session is not an MCP token");
+
+const callback = createCallback(full, fake);
+const back = (query, headers = { cookie }) => callback(new Request(`${env.PUBLIC_URL}/linkedin/callback?${query}`, { headers }));
+assert.equal((await back(`code=good&state=${state}`, {})).status, 400, "no cookie");
+assert.equal((await back("code=good&state=forged")).status, 400, "forged state");
+assert.equal((await back(`code=bad&state=${state}`)).status, 400, "refused code");
+assert.equal(db.size, 0);
+assert.equal((await back(`code=good&state=${state}`)).status, 200);
+assert.ok(!Buffer.from(db.get("quillpost:linkedin"), "base64").includes("li-secret-token"), "token is stored encrypted");
+
+const owner = createApp(full, publicKey, fake);
+const c2 = new Client({ name: "check", version: "1.0.0" });
+await c2.connect(new StreamableHTTPClientTransport(new URL(env.PUBLIC_URL), {
+  fetch: (input, options) => owner.fetch(new Request(input, options)),
+  requestInit: { headers: { authorization: `Bearer ${await sign()}` } },
+}));
+const who = (await c2.callTool({ name: "quillpost_whoami", arguments: {} })).content[0].text;
+assert.equal(JSON.parse(who).name, "Test Member");
+assert.ok(!who.includes("li-secret-token"));
+await c2.close();
+console.log("ok  only the owner can connect LinkedIn; the token is stored encrypted and never returned");

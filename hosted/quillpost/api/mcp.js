@@ -1,13 +1,23 @@
-// Hosted Quillpost: read-only tools behind owner-only sign-in. Nothing here holds LinkedIn credentials or can publish.
+// Hosted Quillpost: read-only tools behind owner-only sign-in. Nothing here can publish.
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
 import { z } from "zod";
 import { STYLES, compose } from "../shared/styles.js";
 import { build } from "../shared/build.js";
 import { createVerifier, settings, METADATA_PATH } from "../lib/auth.js";
+import { linkedin } from "../lib/linkedin.js";
 
 const json = (value) => ({ content: [{ type: "text", text: JSON.stringify(value, null, 2) }] });
 
-const handler = createMcpHandler((server) => {
+const createHandler = (env, fetcher) => createMcpHandler((server) => {
+  server.registerTool(
+    "quillpost_whoami",
+    { description: "Show the LinkedIn member this server is connected to, or the page where the owner connects it.", inputSchema: z.object({}), annotations: { readOnlyHint: true } },
+    async () => {
+      const li = linkedin(env, fetcher);
+      return json(li ? await li.whoami() : { connected: false, reason: "LinkedIn is not configured on the server yet." });
+    },
+  );
+
   server.registerTool(
     "quillpost_styles",
     {
@@ -47,14 +57,14 @@ const handler = createMcpHandler((server) => {
       });
     },
   );
-}, { serverInfo: { name: "quillpost", version: "0.1.0" } });
+}, { serverInfo: { name: "quillpost", version: "0.2.0" } });
 
-export function createApp(env = process.env, keys) {
+export function createApp(env = process.env, keys, fetcher) {
   const config = settings(env);
   // Fail closed: with sign-in unconfigured, serve nothing.
   if (!config) return { fetch: async () => new Response("Sign-in is not configured.", { status: 503 }) };
   return {
-    fetch: withMcpAuth(handler, createVerifier(config, keys), {
+    fetch: withMcpAuth(createHandler(env, fetcher), createVerifier(config, keys), {
       required: true,
       resourceUrl: new URL(config.resource).origin,
       resourceMetadataPath: METADATA_PATH,

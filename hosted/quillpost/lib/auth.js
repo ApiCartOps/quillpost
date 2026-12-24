@@ -28,3 +28,16 @@ export function createVerifier({ issuer, owner, resource }, keys = createRemoteJ
     }
   };
 }
+
+/** A browser session of the owner, for this server's own web pages. Not an OAuth access token. */
+export function createSessionVerifier({ issuer, owner, resource }, keys = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`))) {
+  return async (token) => {
+    if (!token) return false;
+    try {
+      const { payload } = await jwtVerify(token, keys, { issuer, subject: owner, algorithms: ["RS256"], requiredClaims: ["exp", "sid", "azp"] });
+      return payload.azp === new URL(resource).origin && !payload.aud && !payload.client_id;
+    } catch {
+      return false;
+    }
+  };
+}
