@@ -6,6 +6,12 @@ import { postBody, linkContent } from "../shared/build.js";
 
 const SCOPES = "openid profile email w_member_social";
 export const STATE_COOKIE = "quillpost_state";
+/** Vercel refuses request bodies over about 4.5 MB, so the image has to stay under that. */
+export const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+
+/** True for PNG, JPEG and GIF, judged by the file's first bytes and not by its name. */
+export const isImage = (b) => [[0x89, 0x50, 0x4e, 0x47], [0xff, 0xd8, 0xff], [0x47, 0x49, 0x46, 0x38]]
+  .some((magic) => magic.every((byte, i) => b[i] === byte));
 
 /** Everything the LinkedIn pages and tools need, or null while something is missing. */
 export function linkedin(env = process.env, fetcher = fetch) {
@@ -43,7 +49,7 @@ export function linkedin(env = process.env, fetcher = fetch) {
     },
 
     /** Publish one post. The error says whether it is certain that nothing was posted. */
-    async publish({ text, visibility, link }) {
+    async publish({ text, visibility, link }, image) {
       const saved = await store.get("linkedin");
       const notSent = (message) => Object.assign(new Error(message), { certain: true });
       if (!saved || saved.expiresAt < Date.now()) throw notSent("LinkedIn is not connected.");
@@ -52,10 +58,25 @@ export function linkedin(env = process.env, fetcher = fetch) {
         .catch(() => { throw notSent("Could not reach LinkedIn."); });
       if (!me.ok) throw notSent(`LinkedIn refused the connection (${me.status}).`);
       const { sub } = await me.json();
+      const author = `urn:li:person:${sub}`;
+      const headers = { authorization, "content-type": "application/json", "LinkedIn-Version": env.LINKEDIN_API_VERSION ?? "202609", "X-Restli-Protocol-Version": "2.0.0" };
+      let content = link && linkContent(link);
+      if (image) {
+        // Uploading creates no post, so a failure here means for certain that nothing was posted.
+        const failed = () => { throw notSent("LinkedIn did not accept the image."); };
+        const init = await fetcher("https://api.linkedin.com/rest/images?action=initializeUpload", {
+          method: "POST", headers, body: JSON.stringify({ initializeUploadRequest: { owner: author } }), signal: AbortSignal.timeout(15000),
+        }).catch(failed);
+        if (!init.ok) failed();
+        const { value } = await init.json().catch(failed);
+        const up = await fetcher(value.uploadUrl, { method: "PUT", headers: { authorization }, body: image.bytes, signal: AbortSignal.timeout(30000) }).catch(failed);
+        if (!up.ok) failed();
+        content = { media: { id: value.image, altText: image.alt } };
+      }
       const r = await fetcher("https://api.linkedin.com/rest/posts", {
         method: "POST",
-        headers: { authorization, "content-type": "application/json", "LinkedIn-Version": env.LINKEDIN_API_VERSION ?? "202609", "X-Restli-Protocol-Version": "2.0.0" },
-        body: JSON.stringify(postBody({ author: `urn:li:person:${sub}`, text, visibility, content: link && linkContent(link) })),
+        headers,
+        body: JSON.stringify(postBody({ author, text, visibility, content })),
         signal: AbortSignal.timeout(30000),
       });
       if (!r.ok) throw Object.assign(new Error(`LinkedIn API ${r.status}.`), { certain: r.status >= 400 && r.status < 500 });

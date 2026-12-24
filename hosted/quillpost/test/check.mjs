@@ -7,6 +7,7 @@ import { createApp } from "../api/mcp.js";
 import { createStart } from "../api/linkedin/start.js";
 import { createCallback } from "../api/linkedin/callback.js";
 import { createSubmissions } from "../api/submissions.js";
+import approve from "../api/approve.js";
 
 const init = { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
   body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) };
@@ -61,9 +62,20 @@ assert.deepEqual(p.errors, []);
 await client.close();
 console.log("ok  the owner can list and call the tools");
 
+// The approval page's script is built from a string, so make sure the browser can parse it.
+process.env.CLERK_ISSUER = env.CLERK_ISSUER;
+process.env.OWNER_USER_ID = env.OWNER_USER_ID;
+process.env.PUBLIC_URL = env.PUBLIC_URL;
+const html = await (await approve.fetch()).text();
+const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]).filter(Boolean);
+assert.equal(scripts.length, 1);
+new Function(scripts[0]);
+console.log("ok  the approval page's script parses");
+
 // LinkedIn connection against a fake LinkedIn and a fake database.
 const db = new Map();
 const sent = [];
+const uploads = [];
 let linkedInAnswer = 201;
 const fake = async (url, options = {}) => {
   if (url === "https://db.test") {
@@ -80,6 +92,11 @@ const fake = async (url, options = {}) => {
       : Response.json({ error: "invalid_grant" }, { status: 400 });
   }
   assert.equal(options.headers.authorization, "Bearer li-secret-token");
+  if (url.endsWith("/rest/images?action=initializeUpload")) return Response.json({ value: { uploadUrl: "https://upload.test/1", image: "urn:li:image:1" } });
+  if (url === "https://upload.test/1") {
+    uploads.push(options.body);
+    return new Response(null, { status: 201 });
+  }
   if (url.endsWith("/rest/posts")) {
     sent.push(JSON.parse(options.body));
     return new Response(null, { status: linkedInAnswer, headers: { "x-restli-id": `urn:li:share:${sent.length}` } });
@@ -161,6 +178,29 @@ for (const [answer, status] of [[422, "failed"], [500, "unknown"]]) {
   await decide(p.id, "publish", owner1);
   assert.equal(sent.length, before, "a failed publish is never retried");
 }
+
+linkedInAnswer = 201;
+const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+const attach = async (id, bytes, tok = owner1) => {
+  const body = new FormData();
+  body.set("action", "publish");
+  body.set("alt", " A card. ");
+  body.set("image", new Blob([bytes]), "card.png");
+  return submissions(new Request(`https://mcp.test/api/submissions?id=${id}`, { method: "POST", body, headers: { authorization: `Bearer ${tok}` } }));
+};
+const pictured = await submit();
+const count = sent.length;
+assert.equal((await attach(pictured.id, png, await sign())).status, 401);
+assert.equal((await attach(pictured.id, Buffer.from("<svg/>"))).status, 400, "not an image");
+assert.equal((await attach(pictured.id, Buffer.concat([png, Buffer.alloc(4 * 1024 * 1024)]))).status, 400, "too big");
+const linked = await tool("quillpost_submit", { text: "With a link.", link: { url: "https://example.test", title: "T" } });
+assert.equal((await attach(linked.id, png)).status, 400, "link and image");
+assert.equal(sent.length, count);
+assert.equal(uploads.length, 0);
+assert.equal((await (await attach(pictured.id, png)).json()).status, "published", "a refused image leaves the post pending");
+assert.deepEqual(uploads[0], png);
+assert.deepEqual(sent.at(-1).content, { media: { id: "urn:li:image:1", altText: "A card." } });
+console.log("ok  an image attached on the approval page is uploaded and posted; bad images are refused");
 
 const { id: draft } = await tool("quillpost_draft_save", { text: "Draft." });
 assert.equal((await tool("quillpost_draft_get", { id: draft })).built.text, "Draft.");

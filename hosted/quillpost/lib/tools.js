@@ -39,7 +39,9 @@ export function registerPostTools(server, env, fetcher) {
 
   tool("quillpost_preview", "Build and check a text, style or link post WITHOUT publishing: final text, stats, the 'see more' cut, warnings and errors.",
     spec, true, async (s) => json(preview(s)));
-  stored("quillpost_submit", "Send a post to the user for approval. This does NOT publish: it returns a link where the user checks the text and presses Publish.",
+  stored("quillpost_submit",
+    "Send a post to the user for approval. This does NOT publish: it returns a link where the user checks the text and presses Publish. " +
+    "Images cannot be sent through this tool: for a post without a link, the user can attach one on that page.",
     spec, false, async (p, s) => json(await p.submit(s)));
   stored("quillpost_submission_status", "Whether a submitted post is pending, published, discarded or failed.", byId, true, async (p, { id }) => {
     const post = await p.get(id);

@@ -35,7 +35,7 @@ export function posts(env = process.env, fetcher = fetch) {
     },
 
     /** Publish or discard, once. Whoever claims the post first decides what happens to it. */
-    async decide(id, action) {
+    async decide(id, action, image) {
       const post = await get(id);
       if (!post) return { status: "gone" };
       if (post.status !== "pending" || !(await store.claim(`claim:${id}`, KEEP_TTL))) return await get(id);
@@ -48,7 +48,7 @@ export function posts(env = process.env, fetcher = fetch) {
       try {
         const li = linkedin(env, fetcher);
         if (!li) throw Object.assign(new Error("LinkedIn is not configured."), { certain: true });
-        done = { ...post, status: "published", publishedAt: new Date().toISOString(), ...(await li.publish(post)) };
+        done = { ...post, status: "published", publishedAt: new Date().toISOString(), ...(image && { image: { alt: image.alt } }), ...(await li.publish(post, image)) };
       } catch (e) {
         // Never retried: if LinkedIn may have received it, a second try could post it twice.
         done = e.certain

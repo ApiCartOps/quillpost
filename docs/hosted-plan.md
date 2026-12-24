@@ -25,7 +25,9 @@ Several MCP servers on Vercel under one domain, each at its own path, for exampl
 
 **In:** one owner; text, style and link posts; preview; drafts; history; publishing after approval on a web page.
 
-**Out for now:** images, documents, video, scheduling, delete, comments, reactions, more than one LinkedIn account.
+**Images:** one per post, PNG, JPEG or GIF up to 4 MB, attached by the owner on the approval page. It is sent to LinkedIn on Publish and never stored.
+
+**Out for now:** documents, video, scheduling, delete, comments, reactions, more than one LinkedIn account.
 
 ## Hosts
 
